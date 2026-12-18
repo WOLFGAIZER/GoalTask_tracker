@@ -1,0 +1,227 @@
+import unittest
+from datetime import datetime, timezone
+
+from backend.ai_service import (
+    AIGasDraft,
+    approve_gas_draft,
+    build_gas_draft_prompt,
+    generate_gas_draft,
+)
+from backend.config import AI_ENABLED, DATA_DIR
+from backend.engine import (
+    coach_assignment_label,
+    coachee_flags,
+    coachee_gas,
+    coach_caseload,
+    latest_goal_rating,
+    partner_summary,
+    coachee_pathway,
+)
+from backend.ingestion import load_dataset
+from backend.privacy import (
+    coach_session_detail,
+    role_view,
+    sponsor_pathway,
+)
+
+
+def _nested_keys(value):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key
+            yield from _nested_keys(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _nested_keys(child)
+
+
+class BackendDataTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dataset = load_dataset(DATA_DIR)
+        cls.issues = {
+            (issue.record_id, issue.code)
+            for issue in cls.dataset.issues
+        }
+
+    def test_known_bad_rows_are_logged(self):
+        expected = {
+            ("CE07", "duplicate_record"),
+            ("CE21", "orphan_coach"),
+            ("G050", "orphan_coachee"),
+            ("G005", "missing_value"),
+            ("S0023", "rating_out_of_range"),
+            ("S0058", "missing_value"),
+            ("S0092", "kept_exceeds_made"),
+            ("S0125", "future_session"),
+            ("S0212", "date_normalized"),
+            ("S0161", "before_engagement"),
+            ("S0014", "inconsistent_boolean"),
+        }
+        self.assertTrue(expected.issubset(self.issues))
+
+    def test_invalid_or_missing_ratings_do_not_replace_latest_valid_rating(self):
+        self.assertEqual(latest_goal_rating(self.dataset, "G005")["rating"], 2)
+        self.assertEqual(latest_goal_rating(self.dataset, "G012")["rating"], 0)
+        self.assertEqual(latest_goal_rating(self.dataset, "G025")["rating"], 1)
+        self.assertIsNone(
+            next(
+                session.gas_rating
+                for session in self.dataset.sessions
+                if session.session_id == "S0058"
+            )
+        )
+        session_s0014 = next(
+            session
+            for session in self.dataset.sessions
+            if session.session_id == "S0014"
+        )
+        self.assertIs(session_s0014.escalation_flag, True)
+
+    def test_future_and_pre_engagement_sessions_are_excluded(self):
+        self.assertIn("S0125", self.dataset.excluded_session_ids)
+        self.assertIn("S0161", self.dataset.excluded_session_ids)
+
+    def test_gas_averages_latest_goal_ratings_equally(self):
+        self.assertEqual(coachee_gas(self.dataset, "CE03"), 1.67)
+
+    def test_invalid_commitment_row_is_excluded_from_ratio(self):
+        flags = coachee_flags(self.dataset, "CE09")
+        self.assertEqual(flags["commitments_made"], 50)
+        self.assertEqual(flags["commitments_kept"], 42)
+        self.assertEqual(flags["commitment_rate"], 0.84)
+
+    def test_over_capacity_coach_is_flagged(self):
+        caseload = coach_caseload(self.dataset, "C04")
+        self.assertEqual(caseload["coach"]["active_coachee_count"], 6)
+        self.assertTrue(caseload["coach"]["over_maximum_caseload"])
+
+    def test_unassigned_coachee_remains_in_cohort_views(self):
+        self.assertEqual(
+            coach_assignment_label(self.dataset, "CE21"),
+            "Unassigned",
+        )
+        summary = partner_summary(self.dataset)
+        ce21 = next(
+            row
+            for row in summary["coachee_scores"]
+            if row["coachee_id"] == "CE21"
+        )
+        self.assertEqual(ce21["coach_assignment"], "Unassigned")
+
+    def test_missing_baseline_has_display_label_without_fabricated_value(self):
+        pathway = coachee_pathway(self.dataset, "CE03")
+        goal = next(goal for goal in pathway["goals"] if goal["goal_id"] == "G005")
+        self.assertIsNone(goal["baseline_rating"])
+        self.assertEqual(goal["baseline_display"], "Baseline missing")
+
+
+class PrivacyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dataset = load_dataset(DATA_DIR)
+
+    def test_sponsor_pathway_never_contains_private_notes(self):
+        pathway = sponsor_pathway(self.dataset, "CE17")
+        self.assertNotIn("private_note", str(pathway))
+
+    def test_escalated_coach_view_shows_alert_not_private_note(self):
+        detail = coach_session_detail(self.dataset, "C04", "S0190")
+        self.assertEqual(
+            detail["escalation_alert"],
+            "Refer under the wellbeing protocol",
+        )
+        self.assertNotIn("private_note", detail)
+
+    def test_unassigned_coach_cannot_read_session_detail(self):
+        with self.assertRaises(PermissionError):
+            coach_session_detail(self.dataset, "C01", "S0190")
+
+    def test_noncoach_role_views_strip_private_fields_and_alerts(self):
+        sensitive_keys = {
+            "private_note",
+            "escalation_flag",
+            "escalation_alert",
+        }
+        escalated_notes = [
+            session.private_note
+            for session in self.dataset.sessions
+            if session.coachee_id in {"CE02", "CE17"}
+            and session.private_note
+        ]
+        views = [
+            role_view(self.dataset, "coachee", coachee_id=coachee_id)
+            for coachee_id in ("CE02", "CE17")
+        ]
+        views.extend(
+            role_view(self.dataset, "sponsor", coachee_id=coachee_id)
+            for coachee_id in ("CE02", "CE17")
+        )
+        views.append(role_view(self.dataset, "partner"))
+        for view in views:
+            self.assertTrue(sensitive_keys.isdisjoint(_nested_keys(view)))
+            for note in escalated_notes:
+                self.assertNotIn(note, str(view))
+
+
+class AIGuardrailTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dataset = load_dataset(DATA_DIR)
+
+    def test_escalated_coachee_notes_never_enter_goal_prompts(self):
+        escalated_coachee_ids = {"CE02", "CE17"}
+        notes = [
+            session.private_note
+            for session in self.dataset.sessions
+            if session.coachee_id in escalated_coachee_ids
+            and session.private_note
+        ]
+        goals = [
+            goal
+            for goal in self.dataset.goals
+            if goal.coachee_id in escalated_coachee_ids
+        ]
+        for goal in goals:
+            prompt = build_gas_draft_prompt(goal)
+            for note in notes:
+                self.assertNotIn(note, prompt)
+
+    def test_ai_is_off_and_provider_is_never_called(self):
+        self.assertFalse(AI_ENABLED)
+        provider_calls = []
+        goal = next(
+            goal for goal in self.dataset.goals if goal.coachee_id == "CE17"
+        )
+        with self.assertRaisesRegex(RuntimeError, "AI drafting is disabled"):
+            generate_gas_draft(
+                goal,
+                lambda prompt: provider_calls.append(prompt),
+            )
+        self.assertEqual(provider_calls, [])
+
+    def test_draft_requires_approval_metadata_before_pathway_use(self):
+        draft = AIGasDraft(
+            goal_id="G001",
+            levels={level: "level {}".format(level) for level in (-2, -1, 0, 1, 2)},
+        )
+        self.assertEqual(draft.draft_view()["label"], "Draft")
+        with self.assertRaises(PermissionError):
+            draft.approved_levels_for_pathway()
+
+        approved = approve_gas_draft(
+            draft,
+            "Coach Amal",
+            datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc),
+        )
+        self.assertEqual(approved.approved_by, "Coach Amal")
+        self.assertEqual(approved.label, "Draft")
+        self.assertEqual(approved.approval_status, "Approved")
+        self.assertEqual(
+            approved.approved_levels_for_pathway(),
+            draft.levels,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
