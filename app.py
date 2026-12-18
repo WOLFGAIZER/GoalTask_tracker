@@ -8,6 +8,7 @@ from backend.config import DATA_DIR, REFERENCE_DATE
 from backend.ingestion import load_dataset
 from backend.privacy import data_issues_view
 from backend.engine import partner_summary
+from backend.reporting import export_data_issues_csv
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -26,12 +27,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=REFERENCE_DATE,
         help="Reference date in YYYY-MM-DD format (default: 2026-12-10).",
     )
+    parser.add_argument(
+        "--issues-csv",
+        type=Path,
+        help="Optional path for exporting the data issues view as CSV.",
+    )
     args = parser.parse_args(argv)
 
     dataset = load_dataset(args.data_dir, args.as_of)
+    issue_view = data_issues_view(dataset)
+    if args.issues_csv is not None:
+        exported_count = export_data_issues_csv(dataset, args.issues_csv)
+        issue_view["csv_export"] = {
+            "path": str(args.issues_csv),
+            "rows": exported_count,
+        }
     output = {
         "summary": partner_summary(dataset, args.as_of),
-        "data_quality": data_issues_view(dataset),
+        "data_quality": issue_view,
     }
     print(json.dumps(output, indent=2, ensure_ascii=False))
     return 0

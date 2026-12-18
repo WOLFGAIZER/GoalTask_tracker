@@ -72,6 +72,8 @@ def coach_session_detail(
         result["escalation_alert"] = _WELLBEING_ALERT
     elif session.escalation_flag is False:
         result["private_note"] = session.private_note
+    else:
+        result["escalation_status"] = "Unknown - review source flag"
     return result
 
 

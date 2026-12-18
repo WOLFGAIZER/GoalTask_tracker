@@ -1,5 +1,10 @@
 import unittest
+import copy
+import csv
 from datetime import datetime, timezone
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from backend.ai_service import (
     AIGasDraft,
@@ -23,6 +28,7 @@ from backend.privacy import (
     role_view,
     sponsor_pathway,
 )
+from backend.reporting import export_data_issues_csv
 
 
 def _nested_keys(value):
@@ -96,6 +102,19 @@ class BackendDataTests(unittest.TestCase):
         self.assertEqual(caseload["coach"]["active_coachee_count"], 6)
         self.assertTrue(caseload["coach"]["over_maximum_caseload"])
 
+    def test_partner_summary_includes_role_and_nationalisation_splits(self):
+        summary = partner_summary(self.dataset)
+        splits = summary["cohort_splits"]
+        self.assertIn("Finance", splits["role_type"])
+        self.assertIn("Non-finance", splits["role_type"])
+        self.assertIn("Emiratisation", splits["nationalisation_track"])
+        self.assertIn("Saudisation", splits["nationalisation_track"])
+        self.assertIn("No track", splits["nationalisation_track"])
+        self.assertEqual(
+            sum(group["n"] for group in splits["role_type"].values()),
+            21,
+        )
+
     def test_unassigned_coachee_remains_in_cohort_views(self):
         self.assertEqual(
             coach_assignment_label(self.dataset, "CE21"),
@@ -136,6 +155,36 @@ class PrivacyTests(unittest.TestCase):
     def test_unassigned_coach_cannot_read_session_detail(self):
         with self.assertRaises(PermissionError):
             coach_session_detail(self.dataset, "C01", "S0190")
+
+    def test_unknown_escalation_flag_has_explicit_coach_status(self):
+        dataset = copy.deepcopy(self.dataset)
+        session_index = next(
+            index
+            for index, session in enumerate(dataset.sessions)
+            if session.session_id == "S0190"
+        )
+        dataset.sessions[session_index] = replace(
+            dataset.sessions[session_index],
+            escalation_flag=None,
+        )
+        detail = coach_session_detail(dataset, "C04", "S0190")
+        self.assertEqual(
+            detail["escalation_status"],
+            "Unknown - review source flag",
+        )
+        self.assertNotIn("private_note", detail)
+
+    def test_data_issue_csv_export_contains_only_safe_issue_fields(self):
+        with TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "issues.csv"
+            row_count = export_data_issues_csv(self.dataset, path)
+            with path.open("r", encoding="utf-8-sig", newline="") as file_handle:
+                rows = list(csv.DictReader(file_handle))
+
+        self.assertEqual(row_count, 12)
+        self.assertEqual(len(rows), 12)
+        self.assertIn("S0023", {row["record_id"] for row in rows})
+        self.assertNotIn("private_note", rows[0])
 
     def test_noncoach_role_views_strip_private_fields_and_alerts(self):
         sensitive_keys = {

@@ -1,30 +1,72 @@
-# Coaching Pathway Tracker backend
+# Coaching Pathway Tracker
 
-This backend uses only the Python standard library; no package installation is
-required.
+An interactive coaching pathway demo for synthetic coachee data. The backend
+uses the Python standard library; the demonstration interface uses Streamlit.
 
-## Run the data report
+## Run the demo in three commands
 
-From the project folder:
+From the project folder in PowerShell:
 
 ```powershell
-python app.py
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\streamlit.exe run ui.py
 ```
 
-The command prints a JSON cohort summary and a row-level data-quality report.
-The default reference date is `2026-12-10`. To choose another date:
+The page has Coachee, Coach, Sponsor, and Partner role views. The role switch
+is a demonstration control, not authentication.
+
+## What is built
+
+- CSV ingestion and row-level data checks that leave source files untouched.
+- GAS pathway with five descriptions, baseline, latest valid rating, and trend.
+- Equal-weight coachee GAS, cohort share, coach caseload flags, and partner
+  splits by role type and nationalisation track.
+- Backend role filtering: sponsors, coachees, and partners never receive
+  private coach notes or escalation details.
+- AI drafting disabled by default; safe prompt and approval interfaces are
+  present for future use.
+
+## Run the backend report
 
 ```powershell
-python app.py --as-of 2026-12-10
+.\.venv\Scripts\python.exe app.py --as-of 2026-12-10
 ```
 
-To run the tests:
+This prints a JSON cohort summary and row-level data-quality report. The
+default reference date is `2026-12-10`.
+
+To export the data issues from the same privacy-safe report:
 
 ```powershell
-python -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe app.py --issues-csv Data_Issues_Log.csv
+```
+
+## Run tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 The source CSV files are read but never modified.
+
+## What is left out and why
+
+- No login or real HR integration: this is a local demonstration with a role
+  switch, not a production access-control system.
+- No live AI provider: drafting remains off until a provider and review process
+  are explicitly configured; the current AI log documents development-time
+  checks, not runtime AI calls.
+- No calls, booking, payments, or persistent database: they are outside the
+  brief's MVP scope.
+
+## Submission deliverables
+
+- `Partner_Memo.md`: one-page, plain-English sample-data summary.
+- `AI_Log.md`: development-time AI errors, checks, and guardrails. Runtime AI
+  remains disabled.
+- `Data_Issues_Log.csv`: generated from `data_issues_view()` with
+  `python app.py --issues-csv Data_Issues_Log.csv`.
 
 ## Backend modules
 
@@ -32,11 +74,13 @@ The source CSV files are read but never modified.
 - `backend/engine.py` calculates goal ratings, coachee GAS scores, cohort
   summaries, and coach attention flags.
 - `backend/privacy.py` builds role-specific views and protects private notes.
+- `backend/reporting.py` exports the data issue view to CSV.
 - `backend/ai_service.py` keeps AI drafting disabled and defines a safe prompt
   and human-approval boundary for future use.
 - `backend/models.py` contains the data structures.
 - `backend/config.py` contains the data folder and reference-date settings.
 - `app.py` is a command-line entry point for checking the backend output.
+- `ui.py` is the Streamlit demonstration interface.
 
 ## Calculation choices
 

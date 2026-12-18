@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from backend.config import (
     LOW_COMMITMENT_RATE,
@@ -152,13 +152,39 @@ def partner_summary(
     dataset: Dataset,
     reference_date: date = REFERENCE_DATE,
 ) -> Dict[str, object]:
-    scores = []
+    scored_coachees: List[Tuple[Coachee, float]] = []
     for coachee in dataset.coachees:
         score = coachee_gas(dataset, coachee.coachee_id, reference_date)
         if score is not None:
-            scores.append((coachee.coachee_id, score))
-    count = len(scores)
-    at_or_above_zero = sum(1 for _, score in scores if score >= 0)
+            scored_coachees.append((coachee, score))
+    count = len(scored_coachees)
+    at_or_above_zero = sum(
+        1 for _, score in scored_coachees if score >= 0
+    )
+
+    def split_by(attribute: str) -> Dict[str, Dict[str, object]]:
+        groups: Dict[str, List[float]] = {}
+        for coachee, score in scored_coachees:
+            if attribute == "role_type":
+                group_name = coachee.role_type or "Not specified"
+            else:
+                group_name = coachee.nationalisation_track or "Not specified"
+                if group_name.casefold() == "none":
+                    group_name = "No track"
+            groups.setdefault(group_name, []).append(score)
+        return {
+            group_name: {
+                "n": len(group_scores),
+                "mean_gas": round(sum(group_scores) / len(group_scores), 2),
+                "share_at_or_above_zero": round(
+                    sum(1 for score in group_scores if score >= 0)
+                    / len(group_scores),
+                    4,
+                ),
+            }
+            for group_name, group_scores in sorted(groups.items())
+        }
+
     return {
         "reference_date": reference_date.isoformat(),
         "formula": (
@@ -171,15 +197,19 @@ def partner_summary(
         "share_at_or_above_zero": (
             round(at_or_above_zero / count, 4) if count else None
         ),
+        "cohort_splits": {
+            "role_type": split_by("role_type"),
+            "nationalisation_track": split_by("nationalisation_track"),
+        },
         "coachee_scores": [
             {
-                "coachee_id": coachee_id,
+                "coachee_id": coachee.coachee_id,
                 "coach_assignment": coach_assignment_label(
-                    dataset, coachee_id
+                    dataset, coachee.coachee_id
                 ),
                 "gas": score,
             }
-            for coachee_id, score in scores
+            for coachee, score in scored_coachees
         ],
     }
 

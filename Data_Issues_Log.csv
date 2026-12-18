@@ -1,0 +1,13 @@
+﻿file,row,record_id,field,code,severity,message,handling
+coachees.csv,21,CE21,coach_id,orphan_coach,warning,Assigned coach does not exist in coaches.csv.,"Keep the coachee in cohort views, but do not assign them to a coach caseload."
+coachees.csv,22,CE07,coachee_id,duplicate_record,warning,Coachee ID appears more than once.,Keep the first record and exclude this duplicate row.
+goals.csv,5,G005,baseline_rating,missing_value,warning,Numeric value is blank.,"Keep the record, but omit this value from calculations that require it."
+goals.csv,50,G050,coachee_id,orphan_coachee,error,Goal references a coachee that does not exist.,Exclude the goal from pathway and cohort calculations.
+sessions.csv,14,S0014,escalation_flag,inconsistent_boolean,warning,Boolean value uses a non-standard spelling.,Normalize to true in memory and keep the original CSV unchanged.
+sessions.csv,23,S0023,gas_rating,rating_out_of_range,error,GAS rating must be between -2 and +2.,"Exclude this rating from GAS calculations, but retain other valid session data."
+sessions.csv,58,S0058,gas_rating,missing_value,warning,Numeric value is blank.,"Keep the record, but omit this value from calculations that require it."
+sessions.csv,92,S0092,commitments_kept,kept_exceeds_made,warning,Commitments kept cannot exceed commitments made.,Exclude this row from commitment-rate calculations; do not cap or rewrite its values.
+sessions.csv,212,S0212,session_date,date_normalized,warning,Date uses day/month/year rather than ISO format.,Parsed as day-first and normalized in memory; source CSV is unchanged.
+sessions.csv,125,S0125,session_date,future_session,warning,Session date is after the configured reference date.,Exclude the session from as-of calculations.
+sessions.csv,161,S0161,session_date,before_engagement,warning,Session is dated before the coachee's engagement start.,Exclude it from engagement-progress calculations and keep it in the issue log.
+coaches.csv,4,C04,max_active_coachees,caseload_exceeded,warning,Assigned active coachees exceed the coach's maximum caseload.,Show the over-capacity flag in the coach and partner views.
