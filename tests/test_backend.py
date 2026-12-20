@@ -401,6 +401,12 @@ class PrivacyTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             coach_pre_session_brief(self.dataset, "C01", "CE17")
 
+    def test_unknown_coach_cannot_access_orphaned_assignment(self):
+        with self.assertRaisesRegex(KeyError, "Unknown coach ID: C05"):
+            coach_pre_session_brief(self.dataset, "C05", "CE21")
+        with self.assertRaisesRegex(KeyError, "Unknown coach ID: C05"):
+            coach_session_detail(self.dataset, "C05", "S0231")
+
     def test_unassigned_coach_cannot_read_session_detail(self):
         with self.assertRaises(PermissionError):
             coach_session_detail(self.dataset, "C01", "S0190")

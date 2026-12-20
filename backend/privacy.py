@@ -10,7 +10,7 @@ from backend.engine import (
     eligible_sessions,
     partner_summary,
 )
-from backend.models import Dataset, Session
+from backend.models import Coachee, Dataset, Session
 
 
 _WELLBEING_ALERT = "Refer under the wellbeing protocol"
@@ -94,20 +94,31 @@ def _read_only_result(value: Dict[str, object]) -> Mapping[str, object]:
     )
 
 
-def coach_pre_session_brief(
+def _require_assigned_coachee(
     dataset: Dataset,
     coach_id: str,
     coachee_id: str,
-    reference_date: date = REFERENCE_DATE,
-) -> Mapping[str, object]:
+) -> Coachee:
     coachee = next(
         (item for item in dataset.coachees if item.coachee_id == coachee_id),
         None,
     )
     if coachee is None:
         raise KeyError("Unknown coachee ID: {}".format(coachee_id))
+    if not any(coach.coach_id == coach_id for coach in dataset.coaches):
+        raise KeyError("Unknown coach ID: {}".format(coach_id))
     if coachee.coach_id != coach_id:
         raise PermissionError("Coach is not assigned to this coachee.")
+    return coachee
+
+
+def coach_pre_session_brief(
+    dataset: Dataset,
+    coach_id: str,
+    coachee_id: str,
+    reference_date: date = REFERENCE_DATE,
+) -> Mapping[str, object]:
+    _require_assigned_coachee(dataset, coach_id, coachee_id)
 
     pathway = coachee_pathway(dataset, coachee_id, reference_date)
     flags = coachee_flags(dataset, coachee_id, reference_date)
@@ -220,16 +231,7 @@ def coach_session_detail(
     if session is None:
         raise KeyError("Unknown session ID: {}".format(session_id))
 
-    coachee = next(
-        (
-            item
-            for item in dataset.coachees
-            if item.coachee_id == session.coachee_id
-        ),
-        None,
-    )
-    if coachee is None or coachee.coach_id != coach_id:
-        raise PermissionError("Coach is not assigned to this coachee.")
+    _require_assigned_coachee(dataset, coach_id, session.coachee_id)
 
     result: Dict[str, object] = {
         "session_id": session.session_id,
