@@ -28,10 +28,11 @@ from backend.ingestion import load_dataset
 from backend.privacy import (
     coach_pre_session_brief,
     coach_session_detail,
+    data_issues_view,
     role_view,
     sponsor_pathway,
 )
-from backend.reporting import export_data_issues_csv
+from backend.reporting import data_issues_csv_bytes, export_data_issues_csv
 
 
 def _nested_keys(value):
@@ -184,6 +185,47 @@ class BackendDataTests(unittest.TestCase):
                 for issue in dataset.issues
             )
         )
+        self.assertEqual(
+            dataset.source_record_counts["sessions.csv"],
+            self.dataset.source_record_counts["sessions.csv"],
+        )
+
+    def test_whitespace_normalization_is_logged_and_counted(self):
+        with TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory)
+            for file_name in (
+                "coaches.csv",
+                "coachees.csv",
+                "goals.csv",
+                "sessions.csv",
+            ):
+                shutil.copyfile(DATA_DIR / file_name, data_dir / file_name)
+
+            coachees_path = data_dir / "coachees.csv"
+            source = coachees_path.read_text(encoding="utf-8-sig")
+            source = source.replace(
+                "CE01,Coachee 01,",
+                "CE01, Coachee 01 ,",
+                1,
+            )
+            coachees_path.write_text(source, encoding="utf-8-sig")
+            dataset = load_dataset(data_dir)
+            source_after_load = coachees_path.read_text(
+                encoding="utf-8-sig"
+            )
+
+        self.assertTrue(
+            any(
+                issue.record_id == "CE01"
+                and issue.code == "whitespace_normalized"
+                for issue in dataset.issues
+            )
+        )
+        self.assertEqual(
+            data_issues_view(dataset)["summary"]["normalized_records"],
+            3,
+        )
+        self.assertIn("CE01, Coachee 01 ,", source_after_load)
 
     def test_missing_source_file_has_a_clear_error(self):
         with TemporaryDirectory() as temporary_directory:
@@ -309,6 +351,14 @@ class PrivacyTests(unittest.TestCase):
 
         self.assertEqual(goals["G005"]["recent_ratings"], (0, 1, 2))
         self.assertEqual(goals["G005"]["trend"], "Improving")
+        self.assertEqual(
+            [point["rating"] for point in goals["G005"]["rating_history"]],
+            [0, 0, 1, 2],
+        )
+        self.assertNotIn(
+            3,
+            [point["rating"] for point in goals["G005"]["rating_history"]],
+        )
         self.assertEqual(goals["G006"]["recent_ratings"], (0, 1, 1))
         self.assertEqual(goals["G006"]["trend"], "Improving")
 
@@ -440,6 +490,45 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(len(rows), 12)
         self.assertIn("S0023", {row["record_id"] for row in rows})
         self.assertNotIn("private_note", rows[0])
+
+    def test_data_quality_summary_uses_source_and_loaded_record_counts(self):
+        quality = data_issues_view(self.dataset)
+        summary = quality["summary"]
+
+        self.assertEqual(
+            summary["total_source_records"],
+            sum(self.dataset.source_record_counts.values()),
+        )
+        self.assertEqual(
+            summary["loaded_records"],
+            len(self.dataset.coaches)
+            + len(self.dataset.coachees)
+            + len(self.dataset.goals)
+            + len(self.dataset.sessions),
+        )
+        self.assertEqual(
+            summary["excluded_source_records"],
+            summary["total_source_records"] - summary["loaded_records"],
+        )
+        self.assertEqual(summary["normalized_records"], 2)
+        self.assertEqual(summary["error_issues"], 2)
+
+    def test_data_issue_filters_apply_to_view_and_csv(self):
+        quality = data_issues_view(
+            self.dataset,
+            severity="error",
+            issue_type="orphan_coachee",
+        )
+        csv_text = data_issues_csv_bytes(
+            self.dataset,
+            severity="error",
+            issue_type="orphan_coachee",
+        ).decode("utf-8-sig")
+
+        self.assertEqual(quality["issue_count"], 1)
+        self.assertEqual(quality["issues"][0]["code"], "orphan_coachee")
+        self.assertIn("orphan_coachee", csv_text)
+        self.assertNotIn("rating_out_of_range", csv_text)
 
     def test_noncoach_role_views_strip_private_fields_and_alerts(self):
         sensitive_keys = {

@@ -26,6 +26,12 @@ is a demonstration control, not authentication.
 - Coach-only pre-session brief with trends from the latest three valid ratings,
   explicit commitment-data status, attention flags, and privacy-filtered notes
   or escalation alert. The backend result is read-only.
+- Coach dashboard organizes the brief into progress, goal detail, previous
+  session, and attention sections, with a date-based GAS graph on a fixed
+  -2-to-+2 scale and goal baseline markers.
+- Data quality dashboard reports source, loaded, excluded, and normalized row
+  counts, highlights error-severity findings, filters the issue log by
+  severity/type, and downloads the filtered log.
 - Backend role filtering: sponsors, coachees, and partners never receive
   private coach notes or escalation details.
 - AI drafting disabled by default; prompt and approval-boundary validations
@@ -37,8 +43,9 @@ is a demonstration control, not authentication.
 .\.venv\Scripts\python.exe app.py --as-of 2026-12-10
 ```
 
-This prints a JSON cohort summary and row-level data-quality report. The
-default reference date is `2026-12-10`.
+This prints a JSON cohort summary and row-level data-quality report, including
+source/loaded counts and validation issue counts. The default reference date is
+`2026-12-10`.
 
 To export the data issues from the same privacy-safe report:
 

@@ -90,7 +90,7 @@ def _read_csv(
     data_dir: Path,
     key: str,
     issues: List[DataIssue],
-) -> List[Tuple[int, Dict[str, str]]]:
+) -> Tuple[List[Tuple[int, Dict[str, str]]], int]:
     file_name = CSV_FILES[key]
     path = data_dir / file_name
     if not path.is_file():
@@ -111,7 +111,7 @@ def _read_csv(
                 "The CSV has no header row.",
                 "No records from this file can be loaded.",
             )
-            return []
+            return [], 0
 
         missing_columns = _REQUIRED_COLUMNS[key] - set(reader.fieldnames)
         for column in sorted(missing_columns):
@@ -128,7 +128,9 @@ def _read_csv(
             )
 
         rows: List[Tuple[int, Dict[str, str]]] = []
+        source_record_count = 0
         for row_number, raw_row in enumerate(reader, start=1):
+            source_record_count = row_number
             if None in raw_row:
                 _add_issue(
                     issues,
@@ -166,13 +168,38 @@ def _read_csv(
                     "The incomplete row is excluded.",
                 )
                 continue
+            trimmed_fields = [
+                column
+                for column, value in raw_row.items()
+                if column is not None
+                and value is not None
+                and value != value.strip()
+            ]
+            if trimmed_fields:
+                record_id_column = {
+                    "coaches": "coach_id",
+                    "coachees": "coachee_id",
+                    "goals": "goal_id",
+                    "sessions": "session_id",
+                }[key]
+                _add_issue(
+                    issues,
+                    file_name,
+                    row_number,
+                    raw_row.get(record_id_column),
+                    ", ".join(trimmed_fields),
+                    "whitespace_normalized",
+                    "warning",
+                    "Leading or trailing whitespace was removed from one or more fields.",
+                    "Values are trimmed in memory; the source CSV is unchanged.",
+                )
             row = {
                 column: (value or "").strip()
                 for column, value in raw_row.items()
                 if column is not None
             }
             rows.append((row_number, row))
-        return rows
+        return rows, source_record_count
 
 
 def _required_value(
@@ -363,7 +390,8 @@ def load_dataset(
     dataset = Dataset()
     issues = dataset.issues
 
-    coach_rows = _read_csv(data_dir, "coaches", issues)
+    coach_rows, source_count = _read_csv(data_dir, "coaches", issues)
+    dataset.source_record_counts[CSV_FILES["coaches"]] = source_count
     coach_ids: Set[str] = set()
     coach_row_numbers: Dict[str, int] = {}
     for row_number, row in coach_rows:
@@ -423,7 +451,8 @@ def load_dataset(
             )
         )
 
-    coachee_rows = _read_csv(data_dir, "coachees", issues)
+    coachee_rows, source_count = _read_csv(data_dir, "coachees", issues)
+    dataset.source_record_counts[CSV_FILES["coachees"]] = source_count
     coachee_ids: Set[str] = set()
     for row_number, row in coachee_rows:
         file_name = CSV_FILES["coachees"]
@@ -505,7 +534,8 @@ def load_dataset(
             )
         )
 
-    goal_rows = _read_csv(data_dir, "goals", issues)
+    goal_rows, source_count = _read_csv(data_dir, "goals", issues)
+    dataset.source_record_counts[CSV_FILES["goals"]] = source_count
     goal_ids: Set[str] = set()
     for row_number, row in goal_rows:
         file_name = CSV_FILES["goals"]
@@ -601,7 +631,8 @@ def load_dataset(
             )
         )
 
-    session_rows = _read_csv(data_dir, "sessions", issues)
+    session_rows, source_count = _read_csv(data_dir, "sessions", issues)
+    dataset.source_record_counts[CSV_FILES["sessions"]] = source_count
     session_ids: Set[str] = set()
     session_row_numbers: Dict[str, int] = {}
     for row_number, row in session_rows:

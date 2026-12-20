@@ -71,5 +71,6 @@ class Dataset:
     goals: List[Goal] = field(default_factory=list)
     sessions: List[Session] = field(default_factory=list)
     issues: List[DataIssue] = field(default_factory=list)
+    source_record_counts: Dict[str, int] = field(default_factory=dict)
     excluded_goal_ids: Set[str] = field(default_factory=set)
     excluded_session_ids: Set[str] = field(default_factory=set)

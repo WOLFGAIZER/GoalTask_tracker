@@ -138,10 +138,18 @@ def coach_pre_session_brief(
                 "goal_id": goal["goal_id"],
                 "competency": goal["competency"],
                 "goal_statement": goal["goal_statement"],
+                "baseline_rating": goal["baseline_rating"],
                 "baseline_display": goal["baseline_display"],
                 "latest_rating": (
                     latest["rating"] if latest is not None else None
                 ),
+                "rating_history": [
+                    {
+                        "date": item["date"],
+                        "rating": item["rating"],
+                    }
+                    for item in valid_history
+                ],
                 "recent_ratings": recent_ratings,
                 "trend": _rating_trend(
                     [item["rating"] for item in valid_history]
@@ -256,22 +264,72 @@ def coach_session_detail(
     return result
 
 
-def data_issues_view(dataset: Dataset) -> Dict[str, object]:
+def data_issues_view(
+    dataset: Dataset,
+    severity: Optional[str] = None,
+    issue_type: Optional[str] = None,
+) -> Dict[str, object]:
+    loaded_records = (
+        len(dataset.coaches)
+        + len(dataset.coachees)
+        + len(dataset.goals)
+        + len(dataset.sessions)
+    )
+    total_source_records = (
+        sum(dataset.source_record_counts.values())
+        if dataset.source_record_counts
+        else None
+    )
+    if (
+        total_source_records is not None
+        and total_source_records < loaded_records
+    ):
+        raise ValueError(
+            "Loaded record count exceeds the recorded source row count."
+        )
+
+    normalized_rows = {
+        (issue.file_name, issue.row_number)
+        for issue in dataset.issues
+        if issue.code
+        in {
+            "date_normalized",
+            "inconsistent_boolean",
+            "whitespace_normalized",
+        }
+        and issue.row_number is not None
+    }
+    issue_rows = [
+        {
+            "file": issue.file_name,
+            "row": issue.row_number,
+            "record_id": issue.record_id,
+            "field": issue.field,
+            "code": issue.code,
+            "severity": issue.severity,
+            "message": issue.message,
+            "handling": issue.handling,
+        }
+        for issue in dataset.issues
+        if (severity is None or issue.severity == severity)
+        and (issue_type is None or issue.code == issue_type)
+    ]
     return {
-        "issue_count": len(dataset.issues),
-        "issues": [
-            {
-                "file": issue.file_name,
-                "row": issue.row_number,
-                "record_id": issue.record_id,
-                "field": issue.field,
-                "code": issue.code,
-                "severity": issue.severity,
-                "message": issue.message,
-                "handling": issue.handling,
-            }
-            for issue in dataset.issues
-        ],
+        "issue_count": len(issue_rows),
+        "summary": {
+            "total_source_records": total_source_records,
+            "loaded_records": loaded_records,
+            "excluded_source_records": (
+                total_source_records - loaded_records
+                if total_source_records is not None
+                else None
+            ),
+            "normalized_records": len(normalized_rows),
+            "error_issues": sum(
+                issue.severity == "error" for issue in dataset.issues
+            ),
+        },
+        "issues": issue_rows,
     }
 
 
