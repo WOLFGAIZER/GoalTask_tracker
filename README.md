@@ -23,12 +23,13 @@ is a demonstration control, not authentication.
 - GAS pathway with five descriptions, baseline, latest valid rating, and trend.
 - Equal-weight coachee GAS, cohort share, coach caseload flags, and partner
   splits by role type and nationalisation track.
-- Coach-only pre-session brief with goal progress, recent ratings, prior valid
-  commitments, attention flags, and privacy-filtered notes or escalation alert.
+- Coach-only pre-session brief with trends from the latest three valid ratings,
+  explicit commitment-data status, attention flags, and privacy-filtered notes
+  or escalation alert. The backend result is read-only.
 - Backend role filtering: sponsors, coachees, and partners never receive
   private coach notes or escalation details.
-- AI drafting disabled by default; safe prompt and approval interfaces are
-  present for future use.
+- AI drafting disabled by default; prompt and approval-boundary validations
+  are present for future use.
 
 ## Run the backend report
 
@@ -78,8 +79,9 @@ The source CSV files are read but never modified.
   summaries, and coach attention flags.
 - `backend/privacy.py` builds role-specific views and protects private notes.
 - `backend/reporting.py` exports the data issue view to CSV.
-- `backend/ai_service.py` keeps AI drafting disabled and defines a safe prompt
-  and human-approval boundary for future use.
+- `backend/ai_service.py` keeps AI drafting disabled and validates GAS levels
+  at generation, approval, and pathway-use boundaries. Approval metadata is
+  neither authenticated nor persisted in an audit database.
 - `backend/models.py` contains the data structures.
 - `backend/config.py` contains the data folder and reference-date settings.
 - `app.py` is a command-line entry point for checking the backend output.
@@ -98,7 +100,9 @@ The source CSV files are read but never modified.
   coachee is flagged if any eligible goal is stalled.
 - The role switch is for demonstration only; it is not user authentication.
   Do not use this prototype with real HR or coaching data.
-- AI drafting is disabled by default. If enabled later, its prompt builder
-  accepts a goal only (never session notes), outputs are labelled `Draft`, and
-  pathway use requires an approver and timezone-aware approval timestamp.
+- AI drafting is disabled by default. Its prompt builder accepts a goal only
+  (never session notes); all five GAS levels are revalidated when a draft is
+  approved and when approved levels are retrieved for pathway use. The helper
+  records a supplied approver name and timezone-aware timestamp in memory, but
+  does not authenticate the approver or persist an audit record.
 

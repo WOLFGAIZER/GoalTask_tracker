@@ -128,6 +128,24 @@ def _render_partner(view: Dict[str, object]) -> None:
     )
 
 
+def _format_commitment_count(value, status: str) -> str:
+    if status == "missing":
+        return "Missing"
+    if status == "invalid":
+        return (
+            "Invalid ({})".format(value)
+            if value is not None
+            else "Invalid"
+        )
+    if status == "incomplete":
+        return (
+            "Recorded ({}) - unable to verify".format(value)
+            if value is not None
+            else "Incomplete"
+        )
+    return str(value) if value is not None else "Missing"
+
+
 def _render_pre_session_brief(dataset, coach_id: str, coachees) -> None:
     st.markdown("#### Pre-session brief")
     if not coachees:
@@ -173,13 +191,21 @@ def _render_pre_session_brief(dataset, coach_id: str, coachees) -> None:
     if brief["escalation_alert"]:
         st.warning(brief["escalation_alert"])
 
-    active_flags = [
-        label.replace("_", " ")
-        for label, enabled in brief["attention_flags"].items()
-        if enabled
-    ]
-    if active_flags:
-        st.caption("Attention flags: {}".format(", ".join(active_flags)))
+    st.markdown("**Coach attention**")
+    attention_labels = {
+        "no_session_in_28_days": "No recent session",
+        "no_rating_change_over_last_3_ratings": "Stalled goal",
+        "commitments_kept_below_50_percent": "Low follow-through",
+        "escalation_flag_set": "Escalation",
+        "coach_above_maximum_caseload": "Coach above maximum caseload",
+    }
+    for label, enabled in brief["attention_flags"].items():
+        st.markdown(
+            "- **{}:** {}".format(
+                attention_labels.get(label, label.replace("_", " ")),
+                "Yes" if enabled else "No",
+            )
+        )
 
     if previous_session is None:
         st.info("No eligible prior session is available.")
@@ -195,19 +221,45 @@ def _render_pre_session_brief(dataset, coach_id: str, coachees) -> None:
                 ),
             )
         )
-        if previous_session["commitments_valid"]:
-            st.write(
-                "Commitments kept: {} of {}".format(
-                    previous_session["commitments_kept"],
-                    previous_session["commitments_made"],
+        st.markdown("**Previous session commitments**")
+        if previous_session["commitments_status"] == "valid":
+            made = previous_session["commitments_made"]
+            kept = previous_session["commitments_kept"]
+            st.markdown("- Commitments made: {}".format(made))
+            st.markdown("- Commitments kept: {}".format(kept))
+            if made:
+                st.markdown(
+                    "- Follow-through: {:.0%}".format(kept / made)
+                )
+            else:
+                st.markdown("- Follow-through: N/A (no commitments made)")
+        else:
+            st.markdown(
+                "- Commitments made: {}".format(
+                    _format_commitment_count(
+                        previous_session["commitments_made"],
+                        previous_session["commitments_made_status"],
+                    )
                 )
             )
-        else:
-            st.caption("Previous session commitment data is unavailable or invalid.")
+            st.markdown(
+                "- Commitments kept: {}".format(
+                    _format_commitment_count(
+                        previous_session["commitments_kept"],
+                        previous_session["commitments_kept_status"],
+                    )
+                )
+            )
+            st.warning(
+                "Commitment data is {}.".format(
+                    previous_session["commitments_status"]
+                )
+            )
 
-        if previous_session["private_note"]:
-            with st.expander("Private coach note"):
-                st.write(previous_session["private_note"])
+        if previous_session["private_note"] is not None:
+            st.markdown("**Coach-only note**")
+            st.caption("Visible only when escalation is explicitly false.")
+            st.write(previous_session["private_note"])
         if previous_session["escalation_status"]:
             st.info(previous_session["escalation_status"])
 
@@ -227,6 +279,7 @@ def _render_pre_session_brief(dataset, coach_id: str, coachees) -> None:
                     str(rating) for rating in goal["recent_ratings"]
                 )
                 or "None",
+                "Trend": goal["trend"],
                 "Stalled": "Yes" if goal["stalled"] else "No",
             }
             for goal in brief["goals"]

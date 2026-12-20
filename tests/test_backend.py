@@ -303,6 +303,78 @@ class PrivacyTests(unittest.TestCase):
             "Refer under the wellbeing protocol",
         )
 
+    def test_pre_session_brief_calculates_trends_from_latest_valid_ratings(self):
+        brief = coach_pre_session_brief(self.dataset, "C01", "CE03")
+        goals = {goal["goal_id"]: goal for goal in brief["goals"]}
+
+        self.assertEqual(goals["G005"]["recent_ratings"], (0, 1, 2))
+        self.assertEqual(goals["G005"]["trend"], "Improving")
+        self.assertEqual(goals["G006"]["recent_ratings"], (0, 1, 1))
+        self.assertEqual(goals["G006"]["trend"], "Improving")
+
+    def test_pre_session_brief_marks_mixed_and_insufficient_rating_trends(self):
+        dataset = copy.deepcopy(self.dataset)
+        replacements = {
+            "S0022": 2,
+            "S0024": 0,
+            "S0025": 1,
+        }
+        dataset.sessions = [
+            replace(session, gas_rating=replacements[session.session_id])
+            if session.session_id in replacements
+            else replace(session, gas_rating=None)
+            if session.goal_id == "G006"
+            else session
+            for session in dataset.sessions
+        ]
+
+        brief = coach_pre_session_brief(dataset, "C01", "CE03")
+        goals = {goal["goal_id"]: goal for goal in brief["goals"]}
+
+        self.assertEqual(goals["G005"]["trend"], "Mixed")
+        self.assertEqual(goals["G006"]["trend"], "Insufficient data")
+
+    def test_pre_session_brief_distinguishes_invalid_and_missing_commitments(self):
+        dataset = copy.deepcopy(self.dataset)
+        session_index = next(
+            index
+            for index, session in enumerate(dataset.sessions)
+            if session.session_id == "S0195"
+        )
+        dataset.sessions[session_index] = replace(
+            dataset.sessions[session_index],
+            commitments_made=None,
+            commitments_kept=3,
+            commitments_valid=False,
+        )
+        missing_brief = coach_pre_session_brief(dataset, "C04", "CE17")
+        missing_session = missing_brief["previous_session"]
+        self.assertEqual(missing_session["commitments_status"], "missing")
+        self.assertEqual(missing_session["commitments_made_status"], "missing")
+        self.assertEqual(missing_session["commitments_kept_status"], "incomplete")
+
+        dataset.sessions[session_index] = replace(
+            dataset.sessions[session_index],
+            commitments_made=2,
+            commitments_kept=3,
+            commitments_valid=False,
+        )
+        invalid_brief = coach_pre_session_brief(dataset, "C04", "CE17")
+        invalid_session = invalid_brief["previous_session"]
+        self.assertEqual(invalid_session["commitments_status"], "invalid")
+        self.assertEqual(invalid_session["commitments_made_status"], "valid")
+        self.assertEqual(invalid_session["commitments_kept_status"], "invalid")
+
+    def test_pre_session_brief_result_is_deeply_read_only(self):
+        brief = coach_pre_session_brief(self.dataset, "C04", "CE17")
+
+        with self.assertRaises(TypeError):
+            brief["attention_flags"]["escalation_flag_set"] = False
+        with self.assertRaises(TypeError):
+            brief["goals"][0]["trend"] = "Improving"
+        with self.assertRaises(TypeError):
+            brief["coachee"]["display_name"] = "Changed name"
+
     def test_pre_session_brief_hides_note_when_latest_session_is_escalated(self):
         dataset = copy.deepcopy(self.dataset)
         session_index = next(
@@ -446,6 +518,141 @@ class AIGuardrailTests(unittest.TestCase):
         self.assertEqual(
             approved.approved_levels_for_pathway(),
             draft.levels,
+        )
+
+    def test_approval_revalidates_manually_constructed_gas_levels(self):
+        valid_levels = {
+            level: "level {}".format(level)
+            for level in (-2, -1, 0, 1, 2)
+        }
+        invalid_levels = [
+            (
+                {
+                    key: value
+                    for key, value in valid_levels.items()
+                    if key != 2
+                },
+                "exactly",
+            ),
+            ({**valid_levels, 3: "extra level"}, "exactly"),
+            ({**valid_levels, 0: "  "}, "non-empty"),
+            ({**valid_levels, -1: 1}, "non-empty"),
+            (
+                {
+                    -2: "level -2",
+                    -1: "level -1",
+                    0: "level 0",
+                    True: "boolean key",
+                    2: "level 2",
+                },
+                "integers",
+            ),
+        ]
+        for levels, message in invalid_levels:
+            with self.subTest(levels=levels):
+                draft = AIGasDraft(goal_id="G001", levels=levels)
+                with self.assertRaisesRegex(ValueError, message):
+                    approve_gas_draft(
+                        draft,
+                        "Coach Amal",
+                        datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc),
+                    )
+
+    def test_approval_requires_valid_identity_and_aware_timestamp(self):
+        levels = {
+            level: "level {}".format(level)
+            for level in (-2, -1, 0, 1, 2)
+        }
+        approved_at = datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc)
+        for approver in ("  ", None, 42):
+            with self.subTest(approver=approver):
+                draft = AIGasDraft(goal_id="G001", levels=levels)
+                with self.assertRaisesRegex(ValueError, "Approver name"):
+                    approve_gas_draft(draft, approver, approved_at)
+
+        for timestamp in (
+            datetime(2026, 12, 18, 6, 30),
+            None,
+            "2026-12-18T06:30:00Z",
+        ):
+            with self.subTest(timestamp=timestamp):
+                draft = AIGasDraft(goal_id="G001", levels=levels)
+                with self.assertRaisesRegex(ValueError, "timezone"):
+                    approve_gas_draft(draft, "Coach Amal", timestamp)
+
+    def test_only_a_clean_pending_draft_can_be_approved(self):
+        levels = {
+            level: "level {}".format(level)
+            for level in (-2, -1, 0, 1, 2)
+        }
+        approved_at = datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc)
+        altered_drafts = (
+            AIGasDraft(
+                goal_id="G001",
+                levels=levels,
+                label="Final",
+            ),
+            AIGasDraft(
+                goal_id="G001",
+                levels=levels,
+                approval_status="Approved",
+            ),
+            AIGasDraft(
+                goal_id="G001",
+                levels=levels,
+                approved_by="Coach Amal",
+            ),
+            AIGasDraft(goal_id=" ", levels=levels),
+        )
+        for draft in altered_drafts:
+            with self.subTest(draft=draft):
+                with self.assertRaises(ValueError):
+                    approve_gas_draft(draft, "Coach Amal", approved_at)
+
+    def test_pathway_use_revalidates_forged_approved_draft(self):
+        incomplete_levels = {
+            level: "level {}".format(level)
+            for level in (-2, -1, 0, 1)
+        }
+        forged_draft = AIGasDraft(
+            goal_id="G001",
+            levels=incomplete_levels,
+            approval_status="Approved",
+            approved_by="Coach Amal",
+            approved_at=datetime(
+                2026,
+                12,
+                18,
+                6,
+                30,
+                tzinfo=timezone.utc,
+            ),
+        )
+
+        with self.assertRaisesRegex(ValueError, "exactly"):
+            forged_draft.approved_levels_for_pathway()
+
+    def test_draft_levels_are_copied_and_approved_values_are_returned_safely(
+        self,
+    ):
+        source_levels = {
+            level: "level {}".format(level)
+            for level in (-2, -1, 0, 1, 2)
+        }
+        draft = AIGasDraft(goal_id="G001", levels=source_levels)
+        source_levels[-2] = "changed outside the draft"
+        self.assertEqual(draft.levels[-2], "level -2")
+
+        approved = approve_gas_draft(
+            draft,
+            "Coach Amal",
+            datetime(2026, 12, 18, 6, 30, tzinfo=timezone.utc),
+        )
+        pathway_levels = approved.approved_levels_for_pathway()
+        pathway_levels[-2] = "changed by a caller"
+        self.assertEqual(
+            approved.approved_levels_for_pathway()[-2],
+            "level -2",
         )
 
 
