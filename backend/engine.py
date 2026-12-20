@@ -54,6 +54,11 @@ def eligible_sessions(
             and session.session_date < coachee.engagement_start
         ):
             continue
+        if (
+            coachee.engagement_end is not None
+            and session.session_date > coachee.engagement_end
+        ):
+            continue
         result.append(session)
     return sorted(
         result,

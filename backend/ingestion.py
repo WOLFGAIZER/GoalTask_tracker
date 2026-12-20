@@ -93,6 +93,10 @@ def _read_csv(
 ) -> List[Tuple[int, Dict[str, str]]]:
     file_name = CSV_FILES[key]
     path = data_dir / file_name
+    if not path.is_file():
+        raise FileNotFoundError(
+            "Required input file missing: {}".format(file_name)
+        )
     with path.open("r", encoding="utf-8-sig", newline="") as file_handle:
         reader = csv.DictReader(file_handle)
         if reader.fieldnames is None:
@@ -136,6 +140,30 @@ def _read_csv(
                     "error",
                     "The row has more values than the header defines.",
                     "The row is excluded.",
+                )
+                continue
+            missing_cells = [
+                column
+                for column, value in raw_row.items()
+                if column is not None and value is None
+            ]
+            if missing_cells:
+                record_id_column = {
+                    "coaches": "coach_id",
+                    "coachees": "coachee_id",
+                    "goals": "goal_id",
+                    "sessions": "session_id",
+                }[key]
+                _add_issue(
+                    issues,
+                    file_name,
+                    row_number,
+                    raw_row.get(record_id_column),
+                    ", ".join(missing_cells),
+                    "missing_cells",
+                    "error",
+                    "The row has fewer values than the header defines.",
+                    "The incomplete row is excluded.",
                 )
                 continue
             row = {
@@ -807,6 +835,23 @@ def load_dataset(
                 "before_engagement",
                 "warning",
                 "Session is dated before the coachee's engagement start.",
+                "Exclude it from engagement-progress calculations and keep it in the issue log.",
+            )
+            dataset.excluded_session_ids.add(session.session_id)
+        elif (
+            coachee is not None
+            and coachee.engagement_end is not None
+            and session.session_date > coachee.engagement_end
+        ):
+            _add_issue(
+                issues,
+                CSV_FILES["sessions"],
+                row_number,
+                session.session_id,
+                "session_date",
+                "after_engagement",
+                "warning",
+                "Session is dated after the coachee's engagement end.",
                 "Exclude it from engagement-progress calculations and keep it in the issue log.",
             )
             dataset.excluded_session_ids.add(session.session_id)

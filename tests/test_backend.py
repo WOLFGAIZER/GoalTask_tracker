@@ -1,6 +1,7 @@
 import unittest
 import copy
 import csv
+import shutil
 from datetime import datetime, timezone
 from dataclasses import replace
 from pathlib import Path
@@ -18,12 +19,14 @@ from backend.engine import (
     coachee_flags,
     coachee_gas,
     coach_caseload,
+    eligible_sessions,
     latest_goal_rating,
     partner_summary,
     coachee_pathway,
 )
 from backend.ingestion import load_dataset
 from backend.privacy import (
+    coach_pre_session_brief,
     coach_session_detail,
     role_view,
     sponsor_pathway,
@@ -88,6 +91,112 @@ class BackendDataTests(unittest.TestCase):
         self.assertIn("S0125", self.dataset.excluded_session_ids)
         self.assertIn("S0161", self.dataset.excluded_session_ids)
 
+    def test_post_engagement_sessions_are_excluded_and_logged(self):
+        with TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory)
+            for file_name in (
+                "coaches.csv",
+                "coachees.csv",
+                "goals.csv",
+                "sessions.csv",
+            ):
+                shutil.copyfile(DATA_DIR / file_name, data_dir / file_name)
+
+            coachees_path = data_dir / "coachees.csv"
+            with coachees_path.open(
+                "r", encoding="utf-8-sig", newline=""
+            ) as file_handle:
+                reader = csv.DictReader(file_handle)
+                fieldnames = reader.fieldnames
+                rows = list(reader)
+            for row in rows:
+                if row["coachee_id"] == "CE01":
+                    row["engagement_end"] = "2026-09-28"
+            with coachees_path.open(
+                "w", encoding="utf-8-sig", newline=""
+            ) as file_handle:
+                writer = csv.DictWriter(
+                    file_handle,
+                    fieldnames=fieldnames,
+                )
+                writer.writeheader()
+                writer.writerows(rows)
+
+            dataset = load_dataset(data_dir)
+
+        self.assertIn("S0003", dataset.excluded_session_ids)
+        self.assertTrue(
+            any(
+                issue.record_id == "S0003"
+                and issue.code == "after_engagement"
+                for issue in dataset.issues
+            )
+        )
+        self.assertNotIn("S0002", dataset.excluded_session_ids)
+
+        dataset.excluded_session_ids.remove("S0003")
+        eligible_ids = {
+            session.session_id
+            for session in eligible_sessions(
+                dataset, coachee_id="CE01", goal_id="G001"
+            )
+        }
+        self.assertNotIn("S0003", eligible_ids)
+        self.assertIn("S0002", eligible_ids)
+
+    def test_short_csv_row_is_logged_and_excluded(self):
+        with TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory)
+            for file_name in (
+                "coaches.csv",
+                "coachees.csv",
+                "goals.csv",
+                "sessions.csv",
+            ):
+                shutil.copyfile(DATA_DIR / file_name, data_dir / file_name)
+
+            sessions_path = data_dir / "sessions.csv"
+            lines = sessions_path.read_text(
+                encoding="utf-8-sig"
+            ).splitlines()
+            row_index = next(
+                index
+                for index, line in enumerate(lines)
+                if line.startswith("S0001,")
+            )
+            lines[row_index] = ",".join(lines[row_index].split(",")[:-1])
+            sessions_path.write_text(
+                "\n".join(lines) + "\n",
+                encoding="utf-8-sig",
+            )
+
+            dataset = load_dataset(data_dir)
+
+        self.assertNotIn(
+            "S0001",
+            {session.session_id for session in dataset.sessions},
+        )
+        self.assertTrue(
+            any(
+                issue.record_id == "S0001"
+                and issue.field == "escalation_flag"
+                and issue.code == "missing_cells"
+                for issue in dataset.issues
+            )
+        )
+
+    def test_missing_source_file_has_a_clear_error(self):
+        with TemporaryDirectory() as temporary_directory:
+            data_dir = Path(temporary_directory)
+            for file_name in ("coaches.csv", "coachees.csv", "goals.csv"):
+                shutil.copyfile(DATA_DIR / file_name, data_dir / file_name)
+
+            with self.assertRaisesRegex(
+                FileNotFoundError,
+                "Required input file missing: sessions.csv",
+            ):
+                load_dataset(data_dir)
+
     def test_gas_averages_latest_goal_ratings_equally(self):
         self.assertEqual(coachee_gas(self.dataset, "CE03"), 1.67)
 
@@ -96,6 +205,32 @@ class BackendDataTests(unittest.TestCase):
         self.assertEqual(flags["commitments_made"], 50)
         self.assertEqual(flags["commitments_kept"], 42)
         self.assertEqual(flags["commitment_rate"], 0.84)
+
+    def test_missing_recent_rating_does_not_break_stalled_goal_history(self):
+        dataset = copy.deepcopy(self.dataset)
+        sessions = eligible_sessions(
+            dataset, coachee_id="CE01", goal_id="G001"
+        )
+        self.assertGreaterEqual(len(sessions), 4)
+
+        for session in sessions[-4:-1]:
+            index = next(
+                index
+                for index, item in enumerate(dataset.sessions)
+                if item.session_id == session.session_id
+            )
+            dataset.sessions[index] = replace(session, gas_rating=1)
+
+        latest_session = sessions[-1]
+        index = next(
+            index
+            for index, item in enumerate(dataset.sessions)
+            if item.session_id == latest_session.session_id
+        )
+        dataset.sessions[index] = replace(latest_session, gas_rating=None)
+
+        flags = coachee_flags(dataset, "CE01")
+        self.assertIn("G001", flags["stalled_goal_ids"])
 
     def test_over_capacity_coach_is_flagged(self):
         caseload = coach_caseload(self.dataset, "C04")
@@ -151,6 +286,48 @@ class PrivacyTests(unittest.TestCase):
             "Refer under the wellbeing protocol",
         )
         self.assertNotIn("private_note", detail)
+
+    def test_pre_session_brief_includes_progress_commitments_and_safe_notes(self):
+        brief = coach_pre_session_brief(self.dataset, "C04", "CE17")
+
+        self.assertTrue(brief["goals"])
+        self.assertTrue(brief["previous_session"]["commitments_valid"])
+        self.assertEqual(brief["previous_session"]["commitments_made"], 4)
+        self.assertEqual(brief["previous_session"]["commitments_kept"], 3)
+        self.assertEqual(
+            brief["previous_session"]["private_note"],
+            "Private coach note (placeholder)",
+        )
+        self.assertEqual(
+            brief["escalation_alert"],
+            "Refer under the wellbeing protocol",
+        )
+
+    def test_pre_session_brief_hides_note_when_latest_session_is_escalated(self):
+        dataset = copy.deepcopy(self.dataset)
+        session_index = next(
+            index
+            for index, session in enumerate(dataset.sessions)
+            if session.session_id == "S0195"
+        )
+        dataset.sessions[session_index] = replace(
+            dataset.sessions[session_index],
+            escalation_flag=True,
+            private_note="Do not expose this escalated note",
+        )
+
+        brief = coach_pre_session_brief(dataset, "C04", "CE17")
+        previous_session = brief["previous_session"]
+        self.assertEqual(
+            previous_session["escalation_alert"],
+            "Refer under the wellbeing protocol",
+        )
+        self.assertIsNone(previous_session["private_note"])
+        self.assertNotIn("Do not expose this escalated note", str(brief))
+
+    def test_pre_session_brief_requires_assigned_coach(self):
+        with self.assertRaises(PermissionError):
+            coach_pre_session_brief(self.dataset, "C01", "CE17")
 
     def test_unassigned_coach_cannot_read_session_detail(self):
         with self.assertRaises(PermissionError):

@@ -18,10 +18,13 @@ is a demonstration control, not authentication.
 
 ## What is built
 
-- CSV ingestion and row-level data checks that leave source files untouched.
+- CSV ingestion and row-level checks for malformed records and missing source
+  files; source files are never modified.
 - GAS pathway with five descriptions, baseline, latest valid rating, and trend.
 - Equal-weight coachee GAS, cohort share, coach caseload flags, and partner
   splits by role type and nationalisation track.
+- Coach-only pre-session brief with goal progress, recent ratings, prior valid
+  commitments, attention flags, and privacy-filtered notes or escalation alert.
 - Backend role filtering: sponsors, coachees, and partners never receive
   private coach notes or escalation details.
 - AI drafting disabled by default; safe prompt and approval interfaces are
@@ -89,6 +92,8 @@ The source CSV files are read but never modified.
   percentage denominator.
 - The commitment rate uses valid session commitment counts through the
   reference date. A row with invalid commitment counts is omitted entirely.
+- Sessions before or after a coachee's engagement window are excluded from
+  progress calculations and recorded in the data-quality issues.
 - A stalled goal is one whose last three valid ratings are identical. A
   coachee is flagged if any eligible goal is stalled.
 - The role switch is for demonstration only; it is not user authentication.

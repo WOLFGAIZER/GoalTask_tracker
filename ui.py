@@ -5,7 +5,12 @@ import streamlit as st
 from backend.config import AI_ENABLED, REFERENCE_DATE
 from backend.engine import eligible_sessions
 from backend.ingestion import load_dataset
-from backend.privacy import coach_session_detail, data_issues_view, role_view
+from backend.privacy import (
+    coach_pre_session_brief,
+    coach_session_detail,
+    data_issues_view,
+    role_view,
+)
 
 
 def _render_pathway(view: Dict[str, object]) -> None:
@@ -123,6 +128,114 @@ def _render_partner(view: Dict[str, object]) -> None:
     )
 
 
+def _render_pre_session_brief(dataset, coach_id: str, coachees) -> None:
+    st.markdown("#### Pre-session brief")
+    if not coachees:
+        st.info("No active coachees are available for a pre-session brief.")
+        return
+
+    coachee_names = {
+        item["coachee_id"]: item["display_name"] for item in coachees
+    }
+    coachee_id = st.selectbox(
+        "Prepare for coachee",
+        options=list(coachee_names),
+        format_func=lambda value: "{} ({})".format(
+            coachee_names[value], value
+        ),
+    )
+    brief = coach_pre_session_brief(
+        dataset, coach_id, coachee_id, REFERENCE_DATE
+    )
+    coachee = brief["coachee"]
+    st.caption(
+        "For {} · Reference date: {}".format(
+            coachee["display_name"],
+            brief["reference_date"],
+        )
+    )
+
+    gas, last_session = st.columns(2)
+    gas.metric(
+        "Current GAS",
+        brief["gas"] if brief["gas"] is not None else "N/A",
+    )
+    previous_session = brief["previous_session"]
+    last_session.metric(
+        "Last eligible session",
+        (
+            previous_session["session_date"]
+            if previous_session is not None
+            else "None"
+        ),
+    )
+
+    if brief["escalation_alert"]:
+        st.warning(brief["escalation_alert"])
+
+    active_flags = [
+        label.replace("_", " ")
+        for label, enabled in brief["attention_flags"].items()
+        if enabled
+    ]
+    if active_flags:
+        st.caption("Attention flags: {}".format(", ".join(active_flags)))
+
+    if previous_session is None:
+        st.info("No eligible prior session is available.")
+    else:
+        st.markdown(
+            "**Previous session:** {} · Goal {} · Rating {}".format(
+                previous_session["session_date"],
+                previous_session["goal_id"],
+                (
+                    previous_session["gas_rating"]
+                    if previous_session["gas_rating"] is not None
+                    else "Missing/invalid"
+                ),
+            )
+        )
+        if previous_session["commitments_valid"]:
+            st.write(
+                "Commitments kept: {} of {}".format(
+                    previous_session["commitments_kept"],
+                    previous_session["commitments_made"],
+                )
+            )
+        else:
+            st.caption("Previous session commitment data is unavailable or invalid.")
+
+        if previous_session["private_note"]:
+            with st.expander("Private coach note"):
+                st.write(previous_session["private_note"])
+        if previous_session["escalation_status"]:
+            st.info(previous_session["escalation_status"])
+
+    st.markdown("**Goal progress**")
+    st.dataframe(
+        [
+            {
+                "Goal": goal["goal_id"],
+                "Competency": goal["competency"],
+                "Baseline": goal["baseline_display"],
+                "Latest valid rating": (
+                    goal["latest_rating"]
+                    if goal["latest_rating"] is not None
+                    else "No valid rating"
+                ),
+                "Recent valid ratings": " → ".join(
+                    str(rating) for rating in goal["recent_ratings"]
+                )
+                or "None",
+                "Stalled": "Yes" if goal["stalled"] else "No",
+            }
+            for goal in brief["goals"]
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
 def _render_coach(dataset, coach_id: str) -> None:
     view = role_view(dataset, "coach", actor_id=coach_id, reference_date=REFERENCE_DATE)
     coach = view["coach"]
@@ -158,6 +271,8 @@ def _render_coach(dataset, coach_id: str) -> None:
     active_coachee_ids = {
         item["coachee_id"] for item in view["coachees"]
     }
+    _render_pre_session_brief(dataset, coach_id, view["coachees"])
+
     sessions = [
         session
         for session in eligible_sessions(dataset, REFERENCE_DATE)

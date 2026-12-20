@@ -2,11 +2,100 @@ from datetime import date
 from typing import Dict, Optional
 
 from backend.config import REFERENCE_DATE
-from backend.engine import coach_caseload, coachee_pathway, partner_summary
+from backend.engine import (
+    coach_caseload,
+    coachee_flags,
+    coachee_pathway,
+    eligible_sessions,
+    partner_summary,
+)
 from backend.models import Dataset, Session
 
 
 _WELLBEING_ALERT = "Refer under the wellbeing protocol"
+
+
+def coach_pre_session_brief(
+    dataset: Dataset,
+    coach_id: str,
+    coachee_id: str,
+    reference_date: date = REFERENCE_DATE,
+) -> Dict[str, object]:
+    coachee = next(
+        (item for item in dataset.coachees if item.coachee_id == coachee_id),
+        None,
+    )
+    if coachee is None:
+        raise KeyError("Unknown coachee ID: {}".format(coachee_id))
+    if coachee.coach_id != coach_id:
+        raise PermissionError("Coach is not assigned to this coachee.")
+
+    pathway = coachee_pathway(dataset, coachee_id, reference_date)
+    flags = coachee_flags(dataset, coachee_id, reference_date)
+    goals = []
+    for goal in pathway["goals"]:
+        valid_history = [
+            item
+            for item in goal["rating_history"]
+            if item["rating"] is not None
+        ]
+        latest = goal["latest_rating"]
+        goals.append(
+            {
+                "goal_id": goal["goal_id"],
+                "competency": goal["competency"],
+                "goal_statement": goal["goal_statement"],
+                "baseline_display": goal["baseline_display"],
+                "latest_rating": (
+                    latest["rating"] if latest is not None else None
+                ),
+                "recent_ratings": [
+                    item["rating"] for item in valid_history[-3:]
+                ],
+                "stalled": goal["goal_id"] in flags["stalled_goal_ids"],
+            }
+        )
+
+    sessions = eligible_sessions(
+        dataset,
+        reference_date=reference_date,
+        coachee_id=coachee_id,
+    )
+    previous_session = None
+    if sessions:
+        latest_session = sessions[-1]
+        detail = coach_session_detail(
+            dataset, coach_id, latest_session.session_id
+        )
+        previous_session = {
+            "session_date": detail["session_date"],
+            "goal_id": detail["goal_id"],
+            "gas_rating": detail["gas_rating"],
+            "commitments_valid": latest_session.commitments_valid,
+            "commitments_made": (
+                latest_session.commitments_made
+                if latest_session.commitments_valid
+                else None
+            ),
+            "commitments_kept": (
+                latest_session.commitments_kept
+                if latest_session.commitments_valid
+                else None
+            ),
+            "private_note": detail.get("private_note"),
+            "escalation_alert": detail.get("escalation_alert"),
+            "escalation_status": detail.get("escalation_status"),
+        }
+
+    return {
+        "coachee": pathway["coachee"],
+        "reference_date": pathway["reference_date"],
+        "gas": pathway["gas"],
+        "goals": goals,
+        "previous_session": previous_session,
+        "attention_flags": flags["flags"],
+        "escalation_alert": flags["escalation_alert"],
+    }
 
 
 def sponsor_pathway(
