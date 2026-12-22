@@ -16,6 +16,18 @@ python -m venv .venv
 The page has Coachee, Coach, Sponsor, and Partner role views. The role switch
 is a demonstration control, not authentication.
 
+## Domain terms
+
+- A **goal** is an individual coaching objective.
+- A **session** is a recorded coaching interaction associated with a goal and
+  coachee.
+- A **commitment** is an action agreed during a session. This dataset has no
+  commitment descriptions or separate commitment records; it represents
+  commitments only as the session-level `commitments_made` and
+  `commitments_kept` counts.
+- A session is not a task. Do not assign task semantics to a session unless a
+  future dataset explicitly defines that relationship.
+
 ## What is built
 
 - CSV ingestion and row-level checks for malformed records and missing source
@@ -70,14 +82,6 @@ The source CSV files are read but never modified.
   checks, not runtime AI calls.
 - No calls, booking, payments, or persistent database: they are outside the
   brief's MVP scope.
-
-## Submission deliverables
-
-- `Partner_Memo.md`: one-page, plain-English sample-data summary.
-- `AI_Log.md`: development-time AI errors, checks, and guardrails. Runtime AI
-  remains disabled.
-- `Data_Issues_Log.csv`: generated from `data_issues_view()` with
-  `python app.py --issues-csv Data_Issues_Log.csv`.
 
 ## Backend modules
 

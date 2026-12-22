@@ -385,7 +385,12 @@ def load_dataset(
     data_dir: Path = DATA_DIR,
     reference_date: date = REFERENCE_DATE,
 ) -> Dataset:
-    """Load the four source CSVs and retain row-level validation issues."""
+    """Load goals and sessions, establish their relationships, and log issues.
+
+    Sessions are interactions recorded for a goal and coachee. Commitment
+    columns are aggregate counts for actions agreed during a session; this
+    dataset does not contain commitment text or separate commitment records.
+    """
     data_dir = Path(data_dir)
     dataset = Dataset()
     issues = dataset.issues

@@ -41,6 +41,8 @@ class Coachee:
 
 @dataclass(frozen=True)
 class Goal:
+    """An individual coaching objective for a coachee."""
+
     goal_id: str
     coachee_id: str
     goal_statement: str
@@ -51,6 +53,13 @@ class Goal:
 
 @dataclass(frozen=True)
 class Session:
+    """A recorded coaching interaction associated with a goal and coachee.
+
+    commitments_made and commitments_kept are session-level aggregate counts.
+    The supplied dataset has no text or separate records for each commitment
+    action; it does not define commitments as tasks or sessions as tasks.
+    """
+
     session_id: str
     goal_id: str
     coachee_id: str

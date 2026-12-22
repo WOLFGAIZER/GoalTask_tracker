@@ -1,3 +1,4 @@
+from html import escape
 from typing import Dict
 
 import altair as alt
@@ -15,6 +16,189 @@ from backend.privacy import (
 from backend.reporting import data_issues_csv_bytes
 
 
+def _apply_visual_theme() -> None:
+    st.markdown(
+        """
+        <style>
+        :root {
+            color-scheme: light;
+            --ink: #17333b;
+            --muted: #647a7d;
+            --teal: #167c74;
+            --line: #dce8e4;
+            --surface: #ffffff;
+        }
+        [data-testid="stAppViewContainer"] {
+            background: #f5f8f6;
+            color: var(--ink);
+        }
+        [data-testid="stHeader"] {
+            background: rgba(245, 248, 246, 0.88);
+        }
+        [data-testid="stSidebar"] {
+            background: #edf4f1;
+            border-right: 1px solid var(--line);
+        }
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+            color: var(--muted);
+        }
+        .block-container {
+            max-width: 1440px;
+            padding-top: 2rem;
+            padding-bottom: 4rem;
+        }
+        h1, h2, h3 {
+            color: var(--ink);
+            letter-spacing: -0.025em;
+        }
+        [data-testid="stMetric"] {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            padding: 0.9rem 1rem 0.65rem;
+            box-shadow: 0 5px 18px rgba(23, 51, 59, 0.045);
+        }
+        [data-testid="stMetricLabel"] p {
+            color: var(--muted);
+            font-weight: 600;
+        }
+        [data-testid="stVerticalBlockBorderWrapper"] {
+            border-color: var(--line);
+            border-radius: 16px;
+        }
+        [data-testid="stDataFrame"] {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        .tracker-hero {
+            position: relative;
+            overflow: hidden;
+            margin: 0.25rem 0 2rem;
+            padding: 1.65rem 1.8rem;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 20px;
+            color: #f5fbf8;
+            background:
+                radial-gradient(circle at 88% 12%, rgba(119, 207, 177, 0.2), transparent 25%),
+                linear-gradient(118deg, #173b43 0%, #1b625f 68%, #258177 100%);
+            box-shadow: 0 14px 35px rgba(23, 59, 67, 0.13);
+        }
+        .tracker-hero:after {
+            position: absolute;
+            right: -54px;
+            bottom: -125px;
+            width: 270px;
+            height: 270px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 50%;
+            content: "";
+            box-shadow: 0 0 0 28px rgba(255, 255, 255, 0.035),
+                        0 0 0 58px rgba(255, 255, 255, 0.025);
+        }
+        .hero-eyebrow {
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            margin-bottom: 0.85rem;
+            color: #c9e6dc;
+            font-size: 0.72rem;
+            font-weight: 750;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+        }
+        .hero-spark {
+            color: #f3c879;
+            font-size: 1rem;
+        }
+        .hero-pill {
+            margin-left: 0.35rem;
+            padding: 0.24rem 0.58rem;
+            border: 1px solid rgba(220, 245, 235, 0.28);
+            border-radius: 999px;
+            color: #e4f3ec;
+            font-size: 0.62rem;
+            letter-spacing: 0.08em;
+        }
+        .hero-row {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            align-items: flex-end;
+            justify-content: space-between;
+            gap: 1.5rem;
+        }
+        .tracker-hero h1 {
+            margin: 0;
+            color: #ffffff;
+            font-size: clamp(1.7rem, 3vw, 2.45rem);
+            font-weight: 750;
+            letter-spacing: -0.045em;
+        }
+        .tracker-hero p {
+            margin: 0.55rem 0 0;
+            color: #d4e7e1;
+            font-size: 0.98rem;
+        }
+        .hero-date {
+            min-width: 148px;
+            padding: 0.7rem 0.9rem;
+            border: 1px solid rgba(232, 248, 240, 0.2);
+            border-radius: 12px;
+            background: rgba(9, 43, 47, 0.2);
+        }
+        .hero-date span, .hero-date strong {
+            display: block;
+        }
+        .hero-date span {
+            margin-bottom: 0.25rem;
+            color: #c4dfd6;
+            font-size: 0.65rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+        }
+        .hero-date strong {
+            color: #ffffff;
+            font-size: 0.95rem;
+        }
+        .coach-assignment {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.7rem;
+            margin: 0.15rem 0 1rem;
+            padding: 0.55rem 0.8rem;
+            border: 1px solid #cce4dc;
+            border-radius: 12px;
+            background: #edf7f3;
+        }
+        .coach-assignment-label {
+            color: #577873;
+            font-size: 0.68rem;
+            font-weight: 750;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+        }
+        .coach-assignment-name {
+            color: #146b63;
+            font-size: 0.95rem;
+            font-weight: 750;
+        }
+        @media (max-width: 640px) {
+            .tracker-hero {
+                padding: 1.25rem;
+            }
+            .hero-row {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 1rem;
+            }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
 def _render_pathway(view: Dict[str, object]) -> None:
     coachee = view["coachee"]
     st.markdown("## Coaching pathway")
@@ -27,10 +211,17 @@ def _render_pathway(view: Dict[str, object]) -> None:
                 coachee["coachee_id"],
             )
         )
-        st.caption(
-            "Coach assignment: {}".format(
-                coachee.get("coach_assignment", "")
-            )
+        coach_assignment = escape(
+            str(coachee.get("coach_assignment") or "Unassigned")
+        )
+        st.markdown(
+            """
+            <div class="coach-assignment">
+                <span class="coach-assignment-label">Assigned coach</span>
+                <strong class="coach-assignment-name">{}</strong>
+            </div>
+            """.format(coach_assignment),
+            unsafe_allow_html=True,
         )
         score_metric, goals_metric = st.columns(2)
         score_metric.metric(
@@ -221,7 +412,15 @@ def _render_gas_progression(goals) -> None:
         alt.Chart(alt.Data(values=rating_points))
         .mark_line(point=True, strokeWidth=3)
         .encode(
-            x=alt.X("date:T", title="Session date"),
+            x=alt.X(
+                "date:T",
+                title="Session date",
+                axis=alt.Axis(
+                    format="%b %d",
+                    tickCount=8,
+                    labelAngle=-35,
+                ),
+            ),
             y=alt.Y(
                 "rating:Q",
                 title="GAS rating",
@@ -618,22 +817,44 @@ def main() -> None:
         page_icon="📈",
         layout="wide",
     )
+    _apply_visual_theme()
     dataset = load_dataset()
 
-    st.title("1:1 Coaching Pathway Tracker")
-    st.caption(
-        "Reference date: {} · Synthetic demonstration data".format(
-            REFERENCE_DATE.isoformat()
-        )
+    st.markdown(
+        """
+        <header class="tracker-hero">
+            <div class="hero-eyebrow">
+                <span class="hero-spark">✦</span>
+                <span>Coaching insights</span>
+                <span class="hero-pill">Synthetic demo</span>
+            </div>
+            <div class="hero-row">
+                <div>
+                    <h1>1:1 Coaching Pathway Tracker</h1>
+                    <p>Goals, sessions, and progress — in one clear view.</p>
+                </div>
+                <div class="hero-date">
+                    <span>REFERENCE DATE</span>
+                    <strong>{}</strong>
+                </div>
+            </div>
+        </header>
+        """.format(REFERENCE_DATE.isoformat()),
+        unsafe_allow_html=True,
     )
-    st.sidebar.header("Demo controls")
+    workspace_tab, quality_tab = st.tabs(
+        ["Coaching workspace", "Data quality"]
+    )
+    st.sidebar.markdown("### Your workspace")
+    st.sidebar.caption("Choose a perspective to explore the pathway.")
     role = st.sidebar.radio(
         "View as",
         ("Coachee", "Coach", "Sponsor", "Partner"),
     )
-    st.sidebar.caption("Role switch is a demo control, not authentication.")
+    st.sidebar.caption("Demo role switch · not authentication")
+    st.sidebar.divider()
     st.sidebar.caption(
-        "AI drafting: {}".format("On" if AI_ENABLED else "Off")
+        "AI drafting {}".format("on" if AI_ENABLED else "off")
     )
 
     coachee_options = {
@@ -650,13 +871,6 @@ def main() -> None:
                 if value == coachee_id
             ),
         )
-        view = role_view(
-            dataset,
-            role,
-            coachee_id=selected_coachee_id,
-            reference_date=REFERENCE_DATE,
-        )
-        _render_pathway(view)
     elif role == "Coach":
         coach_options = {
             "{} ({})".format(item.coach_name, item.coach_id): item.coach_id
@@ -671,11 +885,25 @@ def main() -> None:
                 if value == coach_id
             ),
         )
-        _render_coach(dataset, selected_coach_id)
-    else:
-        _render_partner(role_view(dataset, "partner", reference_date=REFERENCE_DATE))
 
-    _render_data_issues(dataset)
+    with workspace_tab:
+        if role in {"Coachee", "Sponsor"}:
+            view = role_view(
+                dataset,
+                role,
+                coachee_id=selected_coachee_id,
+                reference_date=REFERENCE_DATE,
+            )
+            _render_pathway(view)
+        elif role == "Coach":
+            _render_coach(dataset, selected_coach_id)
+        else:
+            _render_partner(
+                role_view(dataset, "partner", reference_date=REFERENCE_DATE)
+            )
+
+    with quality_tab:
+        _render_data_issues(dataset)
 
 
 if __name__ == "__main__":
